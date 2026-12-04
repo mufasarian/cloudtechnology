@@ -1,0 +1,77 @@
+name: Deploy Telegram bot to Yandex Cloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: yandex-cloud-telegram-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+      YC_REGISTRY_ID: ${{ vars.YC_REGISTRY_ID }}
+      YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+      YC_RUNTIME_SA_ID: ${{ vars.YC_RUNTIME_SA_ID }}
+      YC_LOCKBOX_SECRET_ID: ${{ vars.YC_LOCKBOX_SECRET_ID }}
+      YC_LOCKBOX_VERSION_ID: ${{ vars.YC_LOCKBOX_VERSION_ID }}
+    steps:
+      - name: Validate settings
+        shell: bash
+        run: |
+          for name in YC_FOLDER_ID YC_REGISTRY_ID YC_DEPLOY_SA_ID YC_RUNTIME_SA_ID YC_LOCKBOX_SECRET_ID YC_LOCKBOX_VERSION_ID; do
+            if [[ ! ${!name} =~ ^[a-z0-9]+$ ]]; then
+              echo "::error::Set a valid repository variable $name"
+              exit 1
+            fi
+          done
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Log in to Yandex Container Registry
+        uses: yc-actions/yc-cr-login@da78dd6a3130936d5166b0825b03518dd2c6740f
+        with:
+          yc-sa-id: ${{ env.YC_DEPLOY_SA_ID }}
+
+      - name: Build and push the image
+        id: image
+        shell: bash
+        run: |
+          image="cr.yandex/$YC_REGISTRY_ID/cloudtechnology-bot:$GITHUB_SHA"
+          docker build --platform linux/amd64 --tag "$image" .
+          docker push "$image"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
+          echo "url=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Serverless Containers
+        id: deploy
+        uses: yc-actions/yc-sls-container-deploy@4d43a2554afca02dca947a10fc29ae6239378c55 # v5.0.0
+        with:
+          yc-sa-id: ${{ env.YC_DEPLOY_SA_ID }}
+          folder-id: ${{ env.YC_FOLDER_ID }}
+          container-name: cloudtechnology-bot
+          public: true
+          revision-service-account-id: ${{ env.YC_RUNTIME_SA_ID }}
+          revision-image-url: ${{ steps.image.outputs.url }}
+          revision-execution-timeout: '10'
+          revision-secrets: |
+            TELEGRAM_WEBHOOK_SECRET=${{ env.YC_LOCKBOX_SECRET_ID }}/${{ env.YC_LOCKBOX_VERSION_ID }}/webhook_secret
+
+      - name: Check the deployed endpoint
+        env:
+          CONTAINER_ID: ${{ steps.deploy.outputs.id }}
+        run: |
+          [[ "$CONTAINER_ID" =~ ^[a-z0-9]+$ ]]
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 \
+            "https://$CONTAINER_ID.containers.yandexcloud.net/health" |
+            jq -e '.status == "ok"'
