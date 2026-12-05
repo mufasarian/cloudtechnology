@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Облачные технологии — учебный портал</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="config.js"></script>
+  <script defer src="links.js"></script>
+</head>
+<body>
+  <header>
+    <nav aria-label="Главное меню">
+      <a class="brand" href="./">Облачные технологии</a>
+      <a href="#materials">Материалы</a>
+      <a href="#instructions">Инструкция</a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>Учебный портал<br>по облачным технологиям</h1>
+      <p>Открывайте лекции, скачивайте задания и сдавайте отчёты в Nextcloud. Уведомления о новых материалах и сроках приходят в Telegram.</p>
+    </section>
+    <section id="materials" aria-labelledby="materials-title">
+      <h2 id="materials-title">Материалы и уведомления</h2>
+      <div class="cards">
+        <article>
+          <h3>Nextcloud</h3>
+          <p>Папка курса содержит лекции, задания и раздел для сдачи отчётов.</p>
+          <a class="button" data-service="cloud" href="#instructions" hidden>Открыть Nextcloud</a>
+          <p class="status" data-status="cloud">Адрес Nextcloud пока не указан.</p>
+        </article>
+        <article>
+          <h3>Telegram</h3>
+          <p>Бот сообщает о публикации лекций и заданий и напоминает о сроках.</p>
+          <a class="button" data-service="telegram" href="#instructions" hidden>Открыть группу курса</a>
+          <p class="status" data-status="telegram">Ссылка на группу пока не указана.</p>
+        </article>
+      </div>
+    </section>
+    <section id="instructions" aria-labelledby="instructions-title">
+      <h2 id="instructions-title">Как пользоваться</h2>
+      <ol>
+        <li>Получите учётную запись Nextcloud у преподавателя и войдите.</li>
+        <li>Откройте папку «Облачные технологии» и найдите лекцию или задание.</li>
+        <li>Загрузите отчёт через предоставленную преподавателем ссылку.</li>
+        <li>Вступите в группу курса, чтобы получать уведомления в Telegram.</li>
+      </ol>
+    </section>
+  </main>
+  <footer><a href="https://github.com/mufasarian/cloudtechnology">Исходный код на GitHub</a></footer>
+</body>
+</html>

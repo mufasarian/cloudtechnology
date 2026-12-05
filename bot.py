@@ -1,73 +1,133 @@
-import hmac
+import base64
+from datetime import datetime, timedelta, timezone
 import json
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import re
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree
 
-MAX_UPDATE_BYTES = 1024 * 1024
-WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").encode()
+DAV = "{DAV:}"
+STATE = Path("/state/notifications.json")
+DEADLINES = Path("/app/deadlines.json")
+FOLDERS = {"Лекции": "Новая лекция", "Задания": "Новое задание", "Отчёты": "Сдан отчёт"}
 
 
-class BotHandler(BaseHTTPRequestHandler):
-    def respond(self, status, payload=None):
-        self.send_response(status)
-        if payload is None:
-            self.end_headers()
-            return
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
 
-        body = json.dumps(payload).encode()
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
-    def do_GET(self):
-        if self.path == "/health":
-            self.respond(200, {"status": "ok"})
-        else:
-            self.respond(404)
+opener = build_opener(NoRedirect())
 
-    def do_POST(self):
-        if self.path != "/webhook":
-            self.respond(404)
-            return
 
-        provided_secret = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-        if not WEBHOOK_SECRET or not hmac.compare_digest(provided_secret.encode(), WEBHOOK_SECRET):
-            self.respond(403)
-            return
+def files_in(dav_url, folder, auth):
+    url = f"{dav_url}/{quote(folder)}/"
+    request = Request(url, method="PROPFIND", headers={
+        "Authorization": f"Basic {auth}",
+        "Depth": "1",
+        "Content-Type": "application/xml",
+    }, data=b'<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>')
+    with opener.open(request, timeout=15) as response:
+        root = ElementTree.parse(response).getroot()
+    files = set()
+    for entry in root.findall(f"{DAV}response"):
+        href = entry.findtext(f"{DAV}href")
+        prop = entry.find(f"{DAV}propstat/{DAV}prop/{DAV}resourcetype")
+        if href and prop is not None and prop.find(f"{DAV}collection") is None:
+            files.add(unquote(urlsplit(href).path.rstrip("/").rsplit("/", 1)[-1]))
+    return files
 
+
+def send(token, chat_id, text):
+    body = json.dumps({"chat_id": chat_id, "text": text}).encode()
+    request = Request(f"https://api.telegram.org/bot{token}/sendMessage", data=body,
+                      headers={"Content-Type": "application/json"})
+    with opener.open(request, timeout=15) as response:
+        if json.load(response).get("ok") is not True:
+            raise ValueError("Telegram refused the message")
+
+
+def save(state):
+    temporary = STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(STATE)
+
+
+def scan(state, dav_url, auth, cloud_url, notify):
+    for folder, title in FOLDERS.items():
+        current = files_in(dav_url, folder, auth)
+        previous = state["files"].get(folder)
+        if previous is None:
+            state["files"][folder] = sorted(current)
+            save(state)
+            continue
+        known = set(previous) & current
+        for name in sorted(current - known):
+            destination = "teacher" if folder == "Отчёты" else "group"
+            notify(destination, f"{title}: {name}\nNextcloud: {cloud_url}/apps/files/")
+            known.add(name)
+            state["files"][folder] = sorted(known)
+            save(state)
+        remaining = sorted(current)
+        if state["files"][folder] != remaining:
+            state["files"][folder] = remaining
+            save(state)
+
+
+def remind(state, cloud_url, notify, now):
+    deadlines = json.loads(DEADLINES.read_text(encoding="utf-8"))
+    for item in deadlines:
+        due = datetime.fromisoformat(item["due"])
+        if due.tzinfo is None:
+            raise ValueError("Deadline requires a time zone")
+        key = json.dumps([item["title"], due.astimezone(timezone.utc).isoformat()])
+        if key not in state["reminders"] and now < due <= now + timedelta(hours=24):
+            notify("group", f"Срок сдачи: {item['title']} — {item['due']}\n{cloud_url}/apps/files/")
+            state["reminders"].append(key)
+            save(state)
+
+
+def main():
+    names = ("NEXTCLOUD_URL", "NEXTCLOUD_USER", "NEXTCLOUD_APP_PASSWORD",
+             "TELEGRAM_BOT_TOKEN", "TELEGRAM_GROUP_CHAT_ID")
+    missing = [name for name in names if not os.environ.get(name)]
+    if missing:
+        raise SystemExit("Missing settings: " + ", ".join(missing))
+
+    cloud_url, user, password, token, group = (os.environ[name] for name in names)
+    cloud_url = cloud_url.rstrip("/")
+    if urlsplit(cloud_url).scheme != "https" or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise SystemExit("Use an HTTPS Nextcloud URL and a valid BotFather token")
+
+    teacher = os.environ.get("TELEGRAM_TEACHER_CHAT_ID")
+    auth = base64.b64encode(f"{user}:{password}".encode()).decode()
+    dav_url = f"{cloud_url}/remote.php/dav/files/{quote(user, safe='')}/{quote('Облачные технологии')}"
+    state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {
+        "files": {}, "reminders": [],
+    }
+
+    def notify(destination, text):
+        chat_id = teacher if destination == "teacher" else group
+        if chat_id:
+            send(token, chat_id, text)
+
+    print("Nextcloud notifications worker started")
+    while True:
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= MAX_UPDATE_BYTES:
-                self.respond(400)
-                return
-            update = json.loads(self.rfile.read(size))
-        except (ValueError, UnicodeError):
-            self.respond(400)
-            return
-
-        message = update.get("message") if isinstance(update, dict) else None
-        chat = message.get("chat") if isinstance(message, dict) else None
-        chat_id = chat.get("id") if isinstance(chat, dict) else None
-        text = message.get("text") if isinstance(message, dict) else None
-        if type(chat_id) is not int or not isinstance(text, str):
-            self.respond(200)
-            return
-
-        command = text.split(maxsplit=1)[0].split("@", 1)[0] if text.strip() else ""
-        replies = {
-            "/start": "Привет! Я бот проекта cloudtechnology. Команды: /start, /help.",
-            "/help": "Доступные команды: /start, /help.",
-        }
-        if command in replies:
-            self.respond(200, {"method": "sendMessage", "chat_id": chat_id, "text": replies[command]})
-        else:
-            self.respond(200)
+            scan(state, dav_url, auth, cloud_url, notify)
+        except (HTTPError, URLError, TimeoutError, ValueError, ElementTree.ParseError) as error:
+            print(f"Nextcloud scan or Telegram delivery failed: {type(error).__name__}"
+                  + (f" (HTTP {error.code})" if isinstance(error, HTTPError) else ""))
+        try:
+            remind(state, cloud_url, notify, datetime.now(timezone.utc))
+        except (HTTPError, URLError, TimeoutError, ValueError, TypeError, KeyError) as error:
+            print(f"Deadline reminder failed: {type(error).__name__}")
+        time.sleep(60)
 
 
 if __name__ == "__main__":
-    if not WEBHOOK_SECRET:
-        raise SystemExit("TELEGRAM_WEBHOOK_SECRET is required")
-    port = int(os.environ.get("PORT", "8080"))
-    with ThreadingHTTPServer(("0.0.0.0", port), BotHandler) as server:
-        server.serve_forever()
+    main()

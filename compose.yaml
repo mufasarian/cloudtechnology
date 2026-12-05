@@ -1,0 +1,77 @@
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "nextcloud", "-d", "nextcloud"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  nextcloud:
+    image: nextcloud:33-apache
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: database
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      NEXTCLOUD_TRUSTED_DOMAINS: ${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+      TRUSTED_PROXIES: 172.30.81.2
+      OVERWRITEHOST: ${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+      OVERWRITEPROTOCOL: https
+      OVERWRITECLIURL: https://${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+    volumes:
+      - nextcloud:/var/www/html
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CLOUD_DOMAIN: ${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: 172.30.81.2
+
+  bot:
+    build: .
+    restart: unless-stopped
+    profiles: ["notifications"]
+    environment:
+      NEXTCLOUD_URL: https://${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+      NEXTCLOUD_USER: ${NEXTCLOUD_USER:-}
+      NEXTCLOUD_APP_PASSWORD: ${NEXTCLOUD_APP_PASSWORD:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_GROUP_CHAT_ID: ${TELEGRAM_GROUP_CHAT_ID:-}
+      TELEGRAM_TEACHER_CHAT_ID: ${TELEGRAM_TEACHER_CHAT_ID:-}
+    volumes:
+      - bot-state:/state
+
+volumes:
+  database:
+  nextcloud:
+  caddy-data:
+  caddy-config:
+  bot-state:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.81.0/24

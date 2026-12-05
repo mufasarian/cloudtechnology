@@ -1,47 +1,34 @@
-# cloudtechnology
+# Учебный портал «Облачные технологии»
 
-Telegram-бот отвечает на `/start` и `/help`. GitHub Actions собирает Docker-образ, отправляет его в Yandex Container Registry и развёртывает в Yandex Serverless Containers.
+Сайт курса публикуется в GitHub Pages. Ссылки на сайте ведут в Nextcloud и в Telegram-группу курса. На виртуальной машине Yandex Cloud Docker Compose запускает Nextcloud, PostgreSQL и Caddy. Контейнер бота раз в минуту проверяет папки Nextcloud по WebDAV и отправляет уведомления в Telegram.
 
-## Локальный запуск
+## 1. Nextcloud на Yandex Cloud
 
-```sh
-docker build -t cloudtechnology-bot .
-docker run --rm -p 127.0.0.1:8080:8080 -e TELEGRAM_WEBHOOK_SECRET=local-test cloudtechnology-bot
-```
+1. Создайте ВМ в Yandex Compute Cloud с Ubuntu, Docker Engine и плагином Docker Compose. Назначьте публичный IP и направьте на него DNS-запись своего домена, например `cloud.your-domain.ru`. Откройте входящие TCP-порты 80 и 443 для Caddy и настройте доступ по SSH.
+2. На ВМ клонируйте репозиторий и подготовьте конфигурацию:
 
-В другом терминале проверьте обработчик:
-
-```sh
-curl -fsS http://127.0.0.1:8080/health
-curl -fsS http://127.0.0.1:8080/webhook \
-  -H 'Content-Type: application/json' \
-  -H 'X-Telegram-Bot-Api-Secret-Token: local-test' \
-  -d '{"message":{"chat":{"id":123},"text":"/start"}}'
-```
-
-## Подключение GitHub Actions к Yandex Cloud
-
-1. В каталоге Yandex Cloud создайте Container Registry и две сервисные учётные записи.
-   - Для учётной записи GitHub Actions назначьте `container-registry.images.pusher` на реестр, `serverless.containers.admin` на каталог и `iam.serviceAccounts.user` на учётную запись контейнера.
-   - Для учётной записи контейнера назначьте `container-registry.images.puller` на реестр и `lockbox.payloadViewer` на секрет из следующего шага.
-2. В Yandex Lockbox создайте секрет с ключом `webhook_secret`. Для значения сгенерируйте случайную строку командой `openssl rand -hex 32` и сохраните её в Lockbox. Запишите идентификаторы секрета и его версии.
-3. Настройте [федерацию GitHub Actions в Yandex Cloud](https://yandex.cloud/ru/docs/iam/tutorials/wlif-github-integration) для учётной записи GitHub Actions. Ограничьте привязку субъектом `repo:mufasarian/cloudtechnology:ref:refs/heads/main`.
-4. В [переменных GitHub Actions](https://github.com/mufasarian/cloudtechnology/settings/variables/actions) добавьте идентификаторы ресурсов:
-
-   | Переменная | Значение |
-   | --- | --- |
-   | `YC_FOLDER_ID` | Каталог Yandex Cloud |
-   | `YC_REGISTRY_ID` | Container Registry |
-   | `YC_DEPLOY_SA_ID` | Сервисная учётная запись GitHub Actions |
-   | `YC_RUNTIME_SA_ID` | Сервисная учётная запись контейнера |
-   | `YC_LOCKBOX_SECRET_ID` | Секрет Lockbox |
-   | `YC_LOCKBOX_VERSION_ID` | Версия секрета Lockbox |
-
-5. Когда файлы окажутся в `main`, откройте [GitHub Actions](https://github.com/mufasarian/cloudtechnology/actions), выберите **Deploy Telegram bot to Yandex Cloud** и запустите **Run workflow** на `main`. После запуска workflow проверяет `/health` новой ревизии. Возьмите URL вызова контейнера в консоли Yandex Cloud.
-6. Создайте бота командой `/newbot` в [@BotFather](https://t.me/BotFather). Из локального терминала зарегистрируйте webhook:
-
-   ```sh
-   python3 register_webhook.py 'https://<container-id>.containers.yandexcloud.net'
+   ```bash
+   git clone https://github.com/mufasarian/cloudtechnology.git
+   cd cloudtechnology
+   test -e .env || install -m 600 .env.example .env
    ```
 
-   В скрытые поля введите токен BotFather и значение `webhook_secret` из Lockbox. Затем отправьте боту `/start` в Telegram. При перевыпуске этого секрета обновите `YC_LOCKBOX_VERSION_ID`, запустите workflow и повторно зарегистрируйте webhook с новым значением.
+   В `.env` заполните `CLOUD_DOMAIN` (только имя домена) и `POSTGRES_PASSWORD` (случайное значение, например из `openssl rand -hex 32`).
+3. Выполните `docker compose up -d`. Откройте `https://ПУБЛИЧНЫЙ-ДОМЕН` и завершите настройку Nextcloud. Создайте учётную запись преподавателя и в ней папку `Облачные технологии` с подпапками `Лекции`, `Задания` и `Отчёты`. Поделитесь лекциями и заданиями с группой учащихся на чтение. Для отчётов создайте ссылку «Только загрузка», чтобы учащиеся не видели чужие файлы.
+4. Проверьте, что `/status.php` на публичном адресе Nextcloud возвращает `"installed": true`.
+
+## 2. Telegram-уведомления
+
+1. Создайте бота через [@BotFather](https://t.me/BotFather), добавьте его в группу курса и разрешите отправку сообщений. Если вы уже регистрировали webhook именно для этого бота, отключите его перед получением идентификатора чата через Telegram Bot API `getUpdates`.
+2. В Nextcloud откройте настройки безопасности учётной записи преподавателя и создайте пароль приложения.
+3. Заполните в файле `.env` на ВМ логин преподавателя (`NEXTCLOUD_USER`), пароль приложения (`NEXTCLOUD_APP_PASSWORD`), токен бота (`TELEGRAM_BOT_TOKEN`) и ID Telegram-группы (`TELEGRAM_GROUP_CHAT_ID`). ID чата можно получить из `message.chat.id` в ответе Bot API `getUpdates` после того, как кто-нибудь отправит в группе команду, адресованную боту. Для сообщений о сданных отчётах укажите личный чат преподавателя в `TELEGRAM_TEACHER_CHAT_ID`. Преподаватель должен сначала открыть чат с ботом и нажать **Start**.
+4. Выполните `docker compose --profile notifications up -d --build`. Дождитесь первого сканирования, затем загрузите новый файл в папку «Лекции» и проверьте группу. Старые файлы при первом сканировании сохраняются как исходное состояние. Бот проверяет файлы на верхнем уровне каждой из трёх папок.
+5. Чтобы включить напоминания за сутки, заполните `deadlines.json` на ВМ объектами вида `{"title":"Лабораторная работа","due":"2026-12-20T18:00:00+05:00"}` и пересоберите контейнер командой `docker compose --profile notifications up -d --build bot`. Состояние уведомлений хранится в томе `bot-state`.
+
+## 3. GitHub Pages
+
+1. Укажите HTTPS-адрес Nextcloud и ссылку на Telegram-группу в `site/config.js`. Добавляйте ссылку-приглашение только если она предназначена для публичного размещения.
+2. В [Settings → Pages](https://github.com/mufasarian/cloudtechnology/settings/pages) выберите **Source → GitHub Actions**. После этого отправьте изменение в `main` или запустите **Publish course website** в [Actions](https://github.com/mufasarian/cloudtechnology/actions).
+3. Откройте опубликованный портал по адресу из GitHub Actions. Проверьте, что ссылки ведут в ваше облако и в группу курса.
+
+Токен Telegram, пароль БД и пароль приложения Nextcloud хранятся в `.env` на ВМ. На GitHub Pages публикуется только папка `site`.
