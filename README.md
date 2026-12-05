@@ -28,6 +28,28 @@ docker compose -f compose.yaml -f compose.local.yaml --profile notifications up 
 
 Бот обращается к Nextcloud внутри сети Docker. Telegram по-прежнему требует токен BotFather, ID группы и интернет. Ссылки Nextcloud в локальных уведомлениях открываются только на компьютере с Docker. Ссылку на Telegram-группу можно добавить в `site/config.js`.
 
+## Роли и тест в Telegram
+
+После установки Nextcloud войдите под администратором, которого создали в браузере или задали в `.env`. В терминале выполните:
+
+```bash
+bash scripts/create-course-users.sh
+```
+
+Команда создаёт преподавателя `teacher` и учеников `student01`, `student02`. Пароли новых пользователей сохраняются в локальном `.env.accounts`. В Nextcloud администратор управляет учётными записями. Преподаватель создаёт папки курса и даёт группе `students` доступ к материалам.
+
+Для теста задайте в локальном `.env` свежий `TELEGRAM_BOT_TOKEN` от BotFather и запустите контейнер:
+
+```bash
+docker compose -f compose.yaml -f compose.local.yaml --profile notifications up -d --build bot
+```
+
+В личном чате с ботом откройте `/test`, выберите ответы на три вопроса и проверьте оценку через `/result`. Если в `.env` указан ID личного чата преподавателя в `TELEGRAM_TEACHER_CHAT_ID`, преподаватель видит последние 10 работ по команде `/results`. Бот использует Telegram ID для результатов. Учётные записи Nextcloud и Telegram здесь отдельные.
+
+Тест работает без `TELEGRAM_GROUP_CHAT_ID`. ID группы и пароль приложения Nextcloud нужны для уведомлений. Для опроса Telegram должен быть доступен из Docker. Если на этом боте ранее был настроен webhook, отключите его перед запуском контейнера.
+
+[ER-диаграмма базы тестов](docs/quiz-er.md)
+
 ## Публичный вариант
 
 Следующие шаги нужны при размещении проекта на виртуальной машине с публичным доменом.
