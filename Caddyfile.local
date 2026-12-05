@@ -1,0 +1,13 @@
+:8080 {
+	redir / /portal/
+	redir /portal /portal/
+
+	handle_path /portal/* {
+		root * /srv/portal
+		file_server
+	}
+
+	handle {
+		reverse_proxy nextcloud:80
+	}
+}

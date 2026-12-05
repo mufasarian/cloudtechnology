@@ -68,7 +68,7 @@ def scan(state, dav_url, auth, cloud_url, notify):
         known = set(previous) & current
         for name in sorted(current - known):
             destination = "teacher" if folder == "Отчёты" else "group"
-            notify(destination, f"{title}: {name}\nNextcloud: {cloud_url}/apps/files/")
+            notify(destination, f"{title}: {name}\nNextcloud: {cloud_url}/login?redirect_url=%2Fapps%2Ffiles%2F")
             known.add(name)
             state["files"][folder] = sorted(known)
             save(state)
@@ -86,7 +86,7 @@ def remind(state, cloud_url, notify, now):
             raise ValueError("Deadline requires a time zone")
         key = json.dumps([item["title"], due.astimezone(timezone.utc).isoformat()])
         if key not in state["reminders"] and now < due <= now + timedelta(hours=24):
-            notify("group", f"Срок сдачи: {item['title']} — {item['due']}\n{cloud_url}/apps/files/")
+            notify("group", f"Срок сдачи: {item['title']} — {item['due']}\n{cloud_url}/login?redirect_url=%2Fapps%2Ffiles%2F")
             state["reminders"].append(key)
             save(state)
 
@@ -100,8 +100,12 @@ def main():
 
     cloud_url, user, password, token, group = (os.environ[name] for name in names)
     cloud_url = cloud_url.rstrip("/")
-    if urlsplit(cloud_url).scheme != "https" or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
-        raise SystemExit("Use an HTTPS Nextcloud URL and a valid BotFather token")
+    if urlsplit(cloud_url).scheme != "https" and cloud_url != "http://nextcloud":
+        raise SystemExit("Use HTTPS for Nextcloud outside the local Docker network")
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise SystemExit("Use a valid BotFather token")
+
+    link_url = os.environ.get("NEXTCLOUD_LINK_URL", cloud_url).rstrip("/")
 
     teacher = os.environ.get("TELEGRAM_TEACHER_CHAT_ID")
     auth = base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -118,12 +122,12 @@ def main():
     print("Nextcloud notifications worker started")
     while True:
         try:
-            scan(state, dav_url, auth, cloud_url, notify)
+            scan(state, dav_url, auth, link_url, notify)
         except (HTTPError, URLError, TimeoutError, ValueError, ElementTree.ParseError) as error:
             print(f"Nextcloud scan or Telegram delivery failed: {type(error).__name__}"
                   + (f" (HTTP {error.code})" if isinstance(error, HTTPError) else ""))
         try:
-            remind(state, cloud_url, notify, datetime.now(timezone.utc))
+            remind(state, link_url, notify, datetime.now(timezone.utc))
         except (HTTPError, URLError, TimeoutError, ValueError, TypeError, KeyError) as error:
             print(f"Deadline reminder failed: {type(error).__name__}")
         time.sleep(60)

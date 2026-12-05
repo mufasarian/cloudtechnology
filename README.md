@@ -2,6 +2,36 @@
 
 Сайт курса публикуется в GitHub Pages. Ссылки на сайте ведут в Nextcloud и в Telegram-группу курса. На виртуальной машине Yandex Cloud Docker Compose запускает Nextcloud, PostgreSQL и Caddy. Контейнер бота раз в минуту проверяет папки Nextcloud по WebDAV и отправляет уведомления в Telegram.
 
+## Запуск только в Docker
+
+Нужен Docker с Compose 2.24.4 или новее. Yandex Cloud, домен и GitHub Pages для локального запуска не нужны.
+
+```bash
+git clone https://github.com/mufasarian/cloudtechnology.git
+cd cloudtechnology
+test -e .env || install -m 600 .env.example .env
+```
+
+В `.env` укажите `CLOUD_DOMAIN=localhost` и случайный `POSTGRES_PASSWORD` (например, из `openssl rand -hex 32`). Для автоматической установки можно также задать `NEXTCLOUD_ADMIN_USER` и `NEXTCLOUD_ADMIN_PASSWORD`. Если оставить оба поля пустыми, Nextcloud предложит создать администратора в браузере.
+
+```bash
+docker compose -f compose.yaml -f compose.local.yaml up -d
+```
+
+Откройте [сайт курса](http://localhost:8080/portal/) на компьютере, где работает Docker. Кнопка Nextcloud на сайте открывает файлы курса. При первом запуске дождитесь установки и завершите настройку, если Nextcloud её запросит. Доступ к сайту и Nextcloud ограничен этим компьютером.
+
+Для уведомлений создайте в Nextcloud папку `Облачные технологии` с подпапками `Лекции`, `Задания` и `Отчёты`. Выполните шаги из раздела «Telegram-уведомления», используя локальную команду запуска:
+
+```bash
+docker compose -f compose.yaml -f compose.local.yaml --profile notifications up -d --build
+```
+
+Бот обращается к Nextcloud внутри сети Docker. Telegram по-прежнему требует токен BotFather, ID группы и интернет. Ссылки Nextcloud в локальных уведомлениях открываются только на компьютере с Docker. Ссылку на Telegram-группу можно добавить в `site/config.js`.
+
+## Публичный вариант
+
+Следующие шаги нужны при размещении проекта на виртуальной машине с публичным доменом.
+
 ## 1. Nextcloud на Yandex Cloud
 
 1. Создайте ВМ в Yandex Compute Cloud с Ubuntu, Docker Engine и плагином Docker Compose. Назначьте публичный IP и направьте на него DNS-запись своего домена, например `cloud.your-domain.ru`. Откройте входящие TCP-порты 80 и 443 для Caddy и настройте доступ по SSH.

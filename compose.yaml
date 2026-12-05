@@ -38,6 +38,8 @@ services:
     restart: unless-stopped
     environment:
       CLOUD_DOMAIN: ${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+      NO_PROXY: nextcloud,localhost,127.0.0.1
+      no_proxy: nextcloud,localhost,127.0.0.1
     ports:
       - "80:80"
       - "443:443"
@@ -55,6 +57,8 @@ services:
     profiles: ["notifications"]
     environment:
       NEXTCLOUD_URL: https://${CLOUD_DOMAIN:?Set CLOUD_DOMAIN in .env}
+      NO_PROXY: nextcloud,localhost,127.0.0.1
+      no_proxy: nextcloud,localhost,127.0.0.1
       NEXTCLOUD_USER: ${NEXTCLOUD_USER:-}
       NEXTCLOUD_APP_PASSWORD: ${NEXTCLOUD_APP_PASSWORD:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
@@ -75,3 +79,4 @@ networks:
     ipam:
       config:
         - subnet: 172.30.81.0/24
+          ip_range: 172.30.81.128/25

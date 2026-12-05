@@ -1,0 +1,21 @@
+services:
+  nextcloud:
+    environment:
+      NEXTCLOUD_TRUSTED_DOMAINS: localhost:8080 127.0.0.1:8080 nextcloud
+      NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER:-}
+      NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD:-}
+      OVERWRITEHOST: localhost:8080
+      OVERWRITEPROTOCOL: http
+      OVERWRITECLIURL: http://localhost:8080
+
+  caddy:
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/portal:ro
+
+  bot:
+    environment:
+      NEXTCLOUD_URL: http://nextcloud
+      NEXTCLOUD_LINK_URL: http://localhost:8080
